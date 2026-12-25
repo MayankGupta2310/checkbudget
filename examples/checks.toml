@@ -1,0 +1,9 @@
+[[checks]]
+name = "Python version"
+argv = ["python", "--version"]
+timeout = 10
+
+[[checks]]
+name = "Standard library smoke test"
+argv = ["python", "-c", "import json; assert json.loads('42') == 42"]
+timeout = 10

@@ -1,0 +1,14 @@
+include CONTRIBUTING.md SECURITY.md CHANGELOG.md RELEASE.md
+include examples/checks.toml
+include tests/test_checkbudget.py tests/test_packaging.py tests/verify_installed.py
+prune results
+prune checkbudget-results
+prune .tmp
+prune .venv
+prune build
+global-exclude *.log *.pyc
+include BENCHMARK_README.md benchmarks/benchmark.py
+prune source-snapshots
+prune checkbudget-benchmark-*
+global-exclude benchmark-results*.json
+exclude results.json results-final.json results-v3.json

@@ -139,6 +139,87 @@ class CheckBudgetTests(unittest.TestCase):
         self.assertEqual(self.cli().returncode, 0)
         self.assertTrue((self.root / "relative").exists())
 
+    def test_only_exact_selection_keeps_order_and_success(self):
+        checks = [self.check("first", "open('first','w').close()"),
+                  self.check("middle", "raise SystemExit(8)"),
+                  self.check("last", "assert __import__('pathlib').Path('first').exists()")]
+        res = self.invoke(checks, "--only", "last", "--only", "first")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        report = self.report()
+        self.assertEqual(report["selected_count"], 2)
+        self.assertEqual(report["tool_version"], "0.2.0")
+        self.assertEqual([r["status"] for r in report["checks"]], ["passed", "skipped", "passed"])
+        self.assertEqual(report["checks"][1]["reason"], "not selected")
+        self.assertIn("1 intentionally not selected", res.stdout)
+        self.assertEqual(ET.parse(self.out / "junit.xml").findall("testcase")[1].find("skipped").get("message"), "not selected")
+
+    def test_only_unknown_rejected_before_output(self):
+        res = self.invoke([self.check("one", "open('ran','w').close()")],
+                          "--only", "on")
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_only_partial_failure_and_skip_reasons(self):
+        checks = [self.check("bad", "raise SystemExit(5)"),
+                  self.check("ignored", "pass"),
+                  self.check("next", "open('ran','w').close()")]
+        self.assertEqual(self.invoke(checks, "--only", "bad", "--only", "next").returncode, 1)
+        self.assertFalse((self.root / "ran").exists())
+        self.assertEqual([r.get("reason") for r in self.report()["checks"]], [None, "not selected", "fail-fast"])
+
+    def test_only_keep_going(self):
+        checks = [self.check("bad", "raise SystemExit(5)"),
+                  self.check("ignored", "raise SystemExit(7)"),
+                  self.check("next", "pass")]
+        self.assertEqual(self.invoke(checks, "--only", "bad", "--only", "next", "--keep-going").returncode, 1)
+        self.assertEqual([r["status"] for r in self.report()["checks"]], ["failed", "skipped", "passed"])
+
+    def test_per_check_cwd(self):
+        (self.root / "sub dir").mkdir()
+        self.assertEqual(self.invoke([self.check("sub", "open('ran','w').close()", cwd="sub dir")]).returncode, 0)
+        self.assertTrue((self.root / "sub dir" / "ran").exists())
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_bad_cwd_rejected_before_output(self):
+        for cwd in (True, "", "missing", str(self.root)):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.invoke([self.check("bad", "pass", cwd=cwd)]).returncode, 2)
+                self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows rooted and drive-relative paths")
+    def test_windows_cwd_anchor_rejected(self):
+        for cwd in (r"\somewhere", r"C:somewhere"):
+            with self.subTest(cwd=cwd):
+                result = self.invoke([self.check("bad", "pass", cwd=cwd)])
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("cwd must be a relative directory", result.stderr)
+                self.assertFalse(self.out.exists())
+
+    def test_console_names_do_not_forge_lines(self):
+        name = "one\n[passed] fake"
+        result = self.invoke([self.check(name, "pass")])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(result.stdout.splitlines()), 2)
+        self.assertIn(r"one\n[passed] fake", result.stdout)
+        self.assertEqual(self.report()["checks"][0]["name"], name)
+
+    def test_unicode_name_with_ascii_console(self):
+        name = "check ☃"
+        self.config.write_text(json.dumps({"checks": [self.check(name, "pass")]}))
+        result = subprocess.run([sys.executable, str(CLI), str(self.config),
+                                 "--output", str(self.out)], cwd=self.root,
+                                env={**os.environ, "PYTHONIOENCODING": "ascii"},
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(r"check \u2603", result.stdout)
+        self.assertEqual(self.report()["checks"][0]["name"], name)
+
+    def test_version(self):
+        proc = subprocess.run([sys.executable, str(CLI), "--version"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout.strip(), "checkbudget 0.2.0")
+
     def test_sequential_order(self):
         self.assertEqual(self.invoke([
             self.check("first", "import time; time.sleep(.05); open('ready','w').close()"),

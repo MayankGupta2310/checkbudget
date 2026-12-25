@@ -2,3 +2,15 @@ __pycache__/
 *.pyc
 checkbudget-results/
 results/
+build/
+dist/
+*.egg-info/
+.venv/
+results-installed/
+selected-results/
+benchmark-results*.json
+checkbudget-benchmark-*/
+source-snapshots/
+results.json
+results-final.json
+results-v3.json
